@@ -49,24 +49,47 @@ function runAIConsultation(){const question=document.getElementById('consultQues
 document.getElementById('consultBtn').onclick=runAIConsultation;document.getElementById('printAIReport').onclick=()=>{const el=document.getElementById('aiReport');if(el.classList.contains('empty'))return alert('Prepare an AI team report first.');const w=window.open('','_blank');if(!w)return alert('Allow pop-ups to print the report.');w.document.write('<html><head><title>EBI AI Team Report</title><style>body{font:14px Arial;padding:30px;line-height:1.5;color:#182536}h3{margin-top:20px}.card{border:1px solid #ddd;padding:12px;margin:10px 0}.notice{background:#fff7e8;padding:10px}</style></head><body><h1>ELIANU BUSINESS INTELLIGENCE</h1><h2>AI Team Consultation Report</h2>'+el.innerHTML+'</body></html>');w.document.close();w.focus();w.print()};document.getElementById('exportAIReports').onclick=()=>{const blob=new Blob([JSON.stringify(data.aiReports,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='ebi-ai-consultation-reports.json';a.click();URL.revokeObjectURL(url)};
 let recognition=null,stream=null,recorder=null,recordedChunks=[],sessionTranscript='',baseTranscript='';
 const micStatus=document.getElementById('micStatus'),liveCue=document.getElementById('liveCue'),liveReason=document.getElementById('liveReason');
-function coachCue(raw){const s=raw.toLowerCase();let cue={short:'Listen carefully',say:'I want to make sure I understand you correctly. Could you tell me a little more?',reason:'Ask a calm follow-up question.'};
+const generalCoachingPrompts=[
+{short:'Ask an open question',say:'What is most important to you as you consider this?',reason:'Discover the customer’s priorities instead of assuming them.'},
+{short:'Understand the need',say:'What challenge are you hoping this product or service will solve?',reason:'Connect the offer to a real customer need.'},
+{short:'Listen and clarify',say:'Let me check that I have understood you correctly. Is that right?',reason:'Confirm the customer’s meaning before recommending a solution.'},
+{short:'Explore the impact',say:'How is this issue affecting you or your business at the moment?',reason:'Understand the practical impact and urgency.'},
+{short:'Check understanding',say:'Would you like me to explain any part in more detail?',reason:'Make sure the customer has the information needed to decide.'},
+{short:'Agree the next step',say:'What would be a useful next step for you?',reason:'Move forward only with the customer’s agreement.'},
+{short:'Show relevant value',say:'Which benefit would make the biggest difference to you?',reason:'Focus on benefits that matter to this customer.'},
+{short:'Invite questions',say:'What questions can I answer for you?',reason:'Give the customer space to raise concerns.'}
+];
+let generalPromptIndex=0,lastLiveCue='';
+function coachCue(raw){
+const s=(raw||'').toLowerCase();
 const rules=[
-[/\b(i don.t have money|no money|cannot afford|can.t afford|too expensive|price is high|costs too much|expensive)\b/,'Explore budget','I understand. What budget range would be comfortable for you?','Acknowledge the money concern and explore affordability without pressure.'],
-[/\b(let me think|think about it|i will think|not sure yet)\b/,'Explore concerns','Of course. What would you like to consider before deciding?','Find out what information or concern is holding up the decision.'],
-[/\b(i don.t trust|not sure i trust|is this genuine|is it safe|scam)\b/,'Build trust','That is a fair concern. What would help you verify this before proceeding?','Offer verifiable information; do not make unsupported promises.'],
-[/\b(another supplier|competitor|other company|elsewhere|someone else)\b/,'Differentiate value','That makes sense. What matters most when comparing the options?','Understand the comparison criteria before explaining differences.'],
-[/\b(call me later|busy now|not now|another time)\b/,'Schedule follow-up','Certainly. What day and time would be convenient?','Respect the customer’s time and agree a specific follow-up.'],
-[/\b(send me details|send details|send information|whatsapp me|email me)\b/,'Confirm contact','Certainly. Which number or email should I use, and what would you like included?','Confirm permission and the correct contact channel.'],
-[/\b(need to ask|consult my|talk to my|discuss with|my partner|my manager)\b/,'Identify decision-maker','Of course. What information would help you discuss this with them?','Support the customer’s decision process; do not bypass other decision-makers.'],
-[/\b(not interested|no thanks|don.t want|don.t need)\b/,'Respect choice','I understand. May I ask what makes it unsuitable, or would you prefer I leave it here?','Respect a refusal and avoid pressure.'],
-[/\b(yes|sounds good|i am interested|interested|let.s proceed|how do i pay|where do i sign)\b/,'Confirm next step','Great. Shall we review the details and confirm the next step together?','Confirm the customer’s needs, terms and informed agreement.'],
-[/\b(what is the price|how much|price|quotation|quote)\b/,'Explain value','I can explain the price and exactly what is included. What features matter most to you?','Be transparent about price, inclusions and any extra costs.']
+[/\\b(hello|hi there|good morning|good afternoon|good evening|how are you|welcome)\\b/,'Build rapport','Thank you for speaking with me. How can I help you today?','Start warmly and invite the customer to explain why they are calling.'],
+[/\\b(looking for|searching for|need a|want a|interested in|require|i need|we need)\\b/,'Discover the need','Could you tell me a little more about what you need?','Clarify the customer’s goal before presenting an offer.'],
+[/\\b(problem|challenge|struggling|difficult|issue|not working|trouble)\\b/,'Explore the problem','When did this problem begin, and how is it affecting you?','Understand the problem and its impact.'],
+[/\\b(budget|money|afford|expensive|cheap|costs too much|price is high|no money|cannot pay|can.t pay)\\b/,'Explore budget','What budget range would be comfortable for you?','Acknowledge the concern and explore affordability without pressure.'],
+[/\\b(price|how much|quotation|quote|charges|fee|cost)\\b/,'Explain the price','I can explain the full price and exactly what is included.','Be transparent about price, inclusions and extra costs.'],
+[/\\b(think about it|let me think|not sure|maybe later|i will decide)\\b/,'Explore hesitation','Of course. What would you like to consider before deciding?','Find out what information or concern is holding up the decision.'],
+[/\\b(trust|genuine|scam|safe|reliable|proof|evidence)\\b/,'Build confidence','That is a fair question. What information would help you verify this?','Use evidence and verifiable information; do not make unsupported promises.'],
+[/\\b(competitor|another supplier|other company|elsewhere|comparing|compare)\\b/,'Understand comparison','What matters most to you when comparing the options?','Understand the customer’s comparison criteria before explaining differences.'],
+[/\\b(call me later|busy|not now|another time|later today|tomorrow)\\b/,'Arrange follow-up','Certainly. What day and time would be convenient for you?','Respect the customer’s time and agree a specific follow-up.'],
+[/\\b(send details|send information|whatsapp|email me|message me|send me)\\b/,'Confirm contact details','Which number or email should I use, and what should I include?','Confirm the correct channel and permission to contact.'],
+[/\\b(partner|husband|wife|manager|boss|team|committee|consult|ask someone|decision maker)\\b/,'Support their decision','What information would help you discuss this with them?','Support the customer’s decision process without bypassing others.'],
+[/\\b(not interested|no thanks|do not want|don.t want|don.t need|stop calling)\\b/,'Respect their choice','I understand. Would you prefer that I end the discussion here?','Respect a refusal and avoid pressure.'],
+[/\\b(yes|sounds good|i agree|let.s proceed|how do i pay|where do i sign|ready to buy)\\b/,'Confirm next step','Shall we review the details and agree on the next step together?','Confirm needs, terms and informed agreement.'],
+[/\\b(delivery|deliver|transport|shipping|when can i get|how long)\\b/,'Clarify delivery','What delivery location and timing would work best for you?','Confirm delivery expectations, costs and realistic timelines.'],
+[/\\b(warranty|guarantee|refund|return|replace|after sales|after-sales|support)\\b/,'Explain support terms','Let me explain the warranty and support terms clearly.','State only the actual support, return and warranty conditions.'],
+[/\\b(feature|specification|capacity|quality|size|model|difference)\\b/,'Match product features','Which features or specifications are essential for you?','Recommend based on the customer’s stated requirements.'],
+[/\\b(complaint|angry|disappointed|bad service|late|mistake|wrong)\\b/,'Handle the complaint','I’m sorry this has been frustrating. Could you explain what happened?','Listen without arguing, acknowledge the concern and agree a resolution path.'],
+[/\\b(guarantee|promise|always|never fail|100% sure|certain)\\b/,'Verify the claim','Let me confirm the exact terms so I give you accurate information.','Avoid guarantees or claims that have not been verified.'],
+[/\\b(thank you|thanks|appreciate)\\b/,'Maintain rapport','You’re welcome. Is there anything else you would like me to clarify?','Keep the conversation helpful and customer-focused.'],
+[/\\b(competent|experience|company|years|reputation|references)\\b/,'Share proof','I can share relevant experience or references that we can verify.','Build credibility using accurate, checkable evidence.']
 ];
 for(const r of rules){if(r[0].test(s))return {short:r[1],say:r[2],reason:r[3]};}
-if(/\b(guarantee|promise|always|never fail|100% sure)\b/.test(s))return {short:'Verify the claim',say:'Let me confirm the exact terms so I give you accurate information.','reason':'Avoid guarantees or claims that have not been verified.'};
-return cue;
+const p=generalCoachingPrompts[generalPromptIndex%generalCoachingPrompts.length];
+generalPromptIndex++;
+return p;
 }
-function showLiveCue(text){const clean=(text||'').trim();if(!clean)return;const c=coachCue(clean);liveCue.textContent=c.short+' — '+c.say;liveReason.textContent=c.reason;document.getElementById('liveTranscript').textContent=clean;}
+function showLiveCue(text){const clean=(text||'').trim();if(!clean)return;const c=coachCue(clean);const signature=c.short+'|'+c.say;if(signature!==lastLiveCue){liveCue.textContent=c.short+' — '+c.say;liveReason.textContent=c.reason;lastLiveCue=signature;}document.getElementById('liveTranscript').textContent=clean;}
 let sessionActive=false;
 document.getElementById('micBtn').onclick=async()=>{
  if(!document.getElementById('recordConsent').checked){micStatus.textContent='Please confirm appropriate consent before starting.';return;}
